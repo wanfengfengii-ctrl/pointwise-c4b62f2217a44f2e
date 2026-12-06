@@ -27,6 +27,12 @@ class AirRecordStore:
             );
         ''')
 
+    def has_records(self, connection, show_id):
+        row = connection.execute(
+            'SELECT 1 FROM air_record WHERE show_id = ? LIMIT 1', (show_id,),
+        ).fetchone()
+        return row is not None
+
     def append(self, connection, record):
         connection.execute('''
             INSERT INTO air_record(show_id, cue_id, language, aired_at, version, text)

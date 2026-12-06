@@ -129,6 +129,9 @@ class House:
         self.second = second
         return self.project(expected, 'POST', '/advance', {'show_id': show})
 
+    def glyph_run(self, slots, show='S', *, expected=200):
+        return self.project(expected, 'POST', '/glyph-run', {'show_id': show, 'slots': slots})
+
     def read(self, show='S', cue_id=None, *, expected=200):
         query = {'show_id': show}
         if cue_id is not None:

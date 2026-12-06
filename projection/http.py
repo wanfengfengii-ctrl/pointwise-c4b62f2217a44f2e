@@ -6,6 +6,7 @@ from airlog.records import AirRecordStore
 from local_service import JsonHandler, Problem, bind, canonical_json, label, object_fields, transaction
 from program.manifest import decode_manifest
 from projection.cues import CueStore
+from projection.glyph_run import GlyphRunStore, enable_glyph_run, pilot_advance
 from projection.inbox import ProjectionInbox
 from projection.output import advance
 from projection.timing import LocalClock
@@ -13,7 +14,7 @@ from projection.timing import LocalClock
 
 class ProjectionHandler(JsonHandler):
     def dispatch(self, method, path, data):
-        inbox, cues, records, clock = self.server.services
+        inbox, cues, records, runs, clock = self.server.services
         route = method, path
         if route == ('POST', '/inbox'):
             object_fields(data, 'manifest_id', 'manifest')
@@ -27,12 +28,21 @@ class ProjectionHandler(JsonHandler):
             if receipt is None:
                 raise Problem(404, 'unknown_show', show_id=show_id)
             return 200, receipt
+        if route == ('POST', '/glyph-run'):
+            return 200, enable_glyph_run(inbox, cues, records, runs, data)
         if route == ('POST', '/advance'):
             object_fields(data, 'show_id')
-            return 200, {'records': [asdict(item) for item in advance(inbox, cues, records, clock, data['show_id'])]}
+            show_id = label(data['show_id'], 'show_id')
+            with transaction(runs.database) as connection:
+                pilot = runs.get_run(connection, show_id) is not None
+            if pilot:
+                status, aired, pending = pilot_advance(inbox, cues, runs, clock, show_id)
+                return status, {'records': [asdict(item) for item in aired], 'pending': pending}
+            return 200, {'records': [asdict(item) for item in
+                                     advance(inbox, cues, records, clock, show_id)]}
         if route == ('GET', '/readback'):
             object_fields(data, *('show_id', 'cue_id') if 'cue_id' in data else ('show_id',))
-            return 200, readback(inbox, records, **data)
+            return 200, readback(inbox, records, runs=runs, glyph_records=runs, **data)
         if route == ('POST', '/decision'):
             return 200, asdict(cues.apply_correction(data))
         if route == ('GET', '/decision'):
@@ -46,17 +56,19 @@ class ProjectionHandler(JsonHandler):
 
 
 def initialize(database):
-    cues = CueStore(database)
+    runs = GlyphRunStore(database)
+    cues = CueStore(database, runs)
     inbox = ProjectionInbox(database, cues)
     records = AirRecordStore(database)
-    for store in (inbox, cues, records):
+    for store in (inbox, cues, records, runs):
         store.initialize()
-    return inbox, cues, records
+    return inbox, cues, records, runs
 
 
 def serve(database, port=0, *, clock=None):
     stores = initialize(database)
-    return bind(ProjectionHandler, port, services=(*stores, clock if clock is not None else LocalClock()))
+    return bind(ProjectionHandler, port,
+                services=(*stores, clock if clock is not None else LocalClock()))
 
 
 def main():

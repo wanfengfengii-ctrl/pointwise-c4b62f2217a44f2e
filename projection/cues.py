@@ -31,8 +31,9 @@ class OutputWork:
 
 
 class CueStore:
-    def __init__(self, database):
+    def __init__(self, database, runs=None):
         self.database = database
+        self.runs = runs
 
     def initialize(self):
         create_tables(self.database, '''
@@ -95,6 +96,11 @@ class CueStore:
                 if old.request != request:
                     raise Problem(409, 'correction_parameter_mismatch', correction_id=correction_id)
                 return old
+            if self.runs is not None:
+                with transaction(self.runs.database) as run_connection:
+                    if self.runs.get_run(run_connection, show_id) is not None:
+                        raise Problem(409, 'glyph_run_correction_rejected',
+                                      show_id=show_id, correction_id=correction_id)
             execution = self._execution(connection, show_id, cue_id)
             version = execution.version
             if execution.started:
@@ -120,6 +126,15 @@ class CueStore:
     def lookup_correction(self, correction_id):
         with transaction(self.database) as connection:
             return self._decision(connection, correction_id)
+
+    def accepted_correction_exists(self, connection, show_id):
+        rows = connection.execute(
+            'SELECT request FROM correction_decision WHERE status = ?', ('accepted',),
+        ).fetchall()
+        for row in rows:
+            if json.loads(row['request']).get('show_id') == show_id:
+                return True
+        return False
 
     def select_output(self, connection, show_id, work):
         execution = self._execution(connection, show_id, work.cue_id)
